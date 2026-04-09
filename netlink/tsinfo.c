@@ -69,7 +69,7 @@ int tsinfo_show_source(const struct nlattr **tb)
 	u32 val;
 
 	val = mnl_attr_get_u32(tb[ETHTOOL_A_TSINFO_HWTSTAMP_SOURCE]);
-	print_string(PRINT_ANY, "hwtstamp-source:",
+	print_string(PRINT_ANY, "hwtstamp-source",
 		     "Hardware timestamp source: %s\n",
 		     tsinfo_source_names(val));
 
@@ -77,7 +77,7 @@ int tsinfo_show_source(const struct nlattr **tb)
 		return 0;
 
 	val = mnl_attr_get_u32(tb[ETHTOOL_A_TSINFO_HWTSTAMP_PHYINDEX]);
-	print_uint(PRINT_ANY, "hwtstamp-source-phyindex:",
+	print_uint(PRINT_ANY, "hwtstamp-source-phyindex",
 		   "Hardware timestamp source PHY index: %d\n", val);
 
 	return 0;
@@ -140,39 +140,57 @@ err_close_stats:
 static void tsinfo_dump_cb(unsigned int idx, const char *name, bool val,
 			   void *data __maybe_unused)
 {
+	char buf[16];
+
 	if (!val)
 		return;
 
-	if (name)
-		printf("\t%s\n", name);
-	else
-		printf("\tbit%u\n", idx);
+	if (!name) {
+		snprintf(buf, sizeof(buf), "bit%u", idx);
+		name = buf;
+	}
+	print_string(PRINT_ANY, NULL, "\t%s\n", name);
 }
 
 int tsinfo_dump_list(struct nl_context *nlctx, const struct nlattr *attr,
 		     const char *label, const char *if_empty,
-		     unsigned int stringset_id)
+		     unsigned int stringset_id, const char *json_key)
 {
 	const struct stringset *strings = NULL;
-	int ret;
+	bool empty;
+	int ret = 0;
 
-	printf("%s:", label);
-	ret = 0;
-	if (!attr || bitset_is_empty(attr, false, &ret)) {
-		printf("%s\n", if_empty);
-		return ret;
-	}
-	putchar('\n');
-	if (ret < 0)
-		return ret;
+	empty = !attr || bitset_is_empty(attr, false, &ret);
 
-	if (bitset_is_compact(attr)) {
-		ret = netlink_init_ethnl2_socket(nlctx);
+	if (!is_json_context()) {
+		printf("%s:", label);
+		if (empty) {
+			printf("%s\n", if_empty);
+			return ret;
+		}
+		putchar('\n');
 		if (ret < 0)
 			return ret;
-		strings = global_stringset(stringset_id, nlctx->ethnl2_socket);
+	} else {
+		if (ret < 0)
+			return ret;
+		open_json_array(json_key, "");
 	}
-	return walk_bitset(attr, strings, tsinfo_dump_cb, NULL);
+
+	if (!empty) {
+		if (bitset_is_compact(attr)) {
+			ret = netlink_init_ethnl2_socket(nlctx);
+			if (ret < 0)
+				goto out_close;
+			strings = global_stringset(stringset_id, nlctx->ethnl2_socket);
+		}
+		ret = walk_bitset(attr, strings, tsinfo_dump_cb, NULL);
+	}
+
+out_close:
+	if (is_json_context())
+		close_json_array("");
+	return ret;
 }
 
 int tsinfo_reply_cb(const struct nlmsghdr *nlhdr, void *data)
@@ -194,26 +212,31 @@ int tsinfo_reply_cb(const struct nlmsghdr *nlhdr, void *data)
 		return err_ret;
 
 	if (silent)
-		putchar('\n');
-	printf("Time stamping parameters for %s:\n", nlctx->devname);
+		print_nl();
+
+	open_json_object(NULL);
+	print_string(PRINT_ANY, "ifname",
+		     "Time stamping parameters for %s:\n", nlctx->devname);
 
 	ret = tsinfo_dump_list(nlctx, tb[ETHTOOL_A_TSINFO_TIMESTAMPING],
-			       "Capabilities", "", ETH_SS_SOF_TIMESTAMPING);
+			       "Capabilities", "", ETH_SS_SOF_TIMESTAMPING,
+			       "capabilities");
 	if (ret < 0)
-		return err_ret;
+		goto err_close_dev;
 
 	if (tb[ETHTOOL_A_TSINFO_HWTSTAMP_PROVIDER]) {
 		ret = tsinfo_show_hwprov(tb[ETHTOOL_A_TSINFO_HWTSTAMP_PROVIDER]);
 		if (ret < 0)
-			return err_ret;
-
+			goto err_close_dev;
 	} else if (tb[ETHTOOL_A_TSINFO_PHC_INDEX]) {
-		printf("PTP Hardware Clock: ");
-		printf("%d\n",
-		       mnl_attr_get_u32(tb[ETHTOOL_A_TSINFO_PHC_INDEX]));
+		print_uint(PRINT_ANY, "phc-index",
+			   "PTP Hardware Clock: %d\n",
+			   mnl_attr_get_u32(tb[ETHTOOL_A_TSINFO_PHC_INDEX]));
 	} else {
-		printf("PTP Hardware Clock: ");
-		printf("none\n");
+		if (is_json_context())
+			print_int(PRINT_JSON, "phc-index", NULL, -1);
+		else
+			printf("PTP Hardware Clock: none\n");
 	}
 
 	if (tb[ETHTOOL_A_TSINFO_HWTSTAMP_SOURCE])
@@ -221,23 +244,30 @@ int tsinfo_reply_cb(const struct nlmsghdr *nlhdr, void *data)
 
 	ret = tsinfo_dump_list(nlctx, tb[ETHTOOL_A_TSINFO_TX_TYPES],
 			       "Hardware Transmit Timestamp Modes", " none",
-			       ETH_SS_TS_TX_TYPES);
+			       ETH_SS_TS_TX_TYPES, "tx-types");
 	if (ret < 0)
-		return err_ret;
+		goto err_close_dev;
 
 	ret = tsinfo_dump_list(nlctx, tb[ETHTOOL_A_TSINFO_RX_FILTERS],
 			       "Hardware Receive Filter Modes", " none",
-			       ETH_SS_TS_RX_FILTERS);
+			       ETH_SS_TS_RX_FILTERS, "rx-filters");
 	if (ret < 0)
-		return err_ret;
+		goto err_close_dev;
 
 	if (tb[ETHTOOL_A_TSINFO_STATS]) {
 		ret = tsinfo_show_stats(tb[ETHTOOL_A_TSINFO_STATS]);
 		if (ret < 0)
-			return err_ret;
+			goto err_close_dev;
 	}
 
+	if (!silent)
+		print_nl();
+	close_json_object();
 	return MNL_CB_OK;
+
+err_close_dev:
+	close_json_object();
+	return err_ret;
 }
 
 int tsinfo_qualifier_parser(struct nl_context *nlctx,
@@ -305,5 +335,8 @@ int nl_tsinfo(struct cmd_context *ctx)
 	if (ret < 0)
 		return ret;
 
-	return nlsock_send_get_request(nlsk, tsinfo_reply_cb);
+	new_json_obj(ctx->json);
+	ret = nlsock_send_get_request(nlsk, tsinfo_reply_cb);
+	delete_json_obj();
+	return ret;
 }
