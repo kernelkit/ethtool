@@ -17,6 +17,6 @@ int tsinfo_qualifier_parser(struct nl_context *nlctx,
 			    void *dest);
 int tsinfo_dump_list(struct nl_context *nlctx, const struct nlattr *attr,
 		     const char *label, const char *if_empty,
-		     unsigned int stringset_id);
+		     unsigned int stringset_id, const char *json_key);
 
 #endif /* ETHTOOL_NETLINK_TS_H__ */

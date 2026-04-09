@@ -52,19 +52,19 @@ int tsconfig_reply_cb(const struct nlmsghdr *nlhdr, void *data)
 
 	ret = tsinfo_dump_list(nlctx, tb[ETHTOOL_A_TSCONFIG_TX_TYPES],
 			       "Hardware Transmit Timestamp Mode", " none",
-			       ETH_SS_TS_TX_TYPES);
+			       ETH_SS_TS_TX_TYPES, "tx-types");
 	if (ret < 0)
 		return err_ret;
 
 	ret = tsinfo_dump_list(nlctx, tb[ETHTOOL_A_TSCONFIG_RX_FILTERS],
 			       "Hardware Receive Filter Mode", " none",
-			       ETH_SS_TS_RX_FILTERS);
+			       ETH_SS_TS_RX_FILTERS, "rx-filters");
 	if (ret < 0)
 		return err_ret;
 
 	ret = tsinfo_dump_list(nlctx, tb[ETHTOOL_A_TSCONFIG_HWTSTAMP_FLAGS],
 			       "Hardware Flags", " none",
-			       ETH_SS_TS_FLAGS);
+			       ETH_SS_TS_FLAGS, "hwtstamp-flags");
 	if (ret < 0)
 		return err_ret;
 
